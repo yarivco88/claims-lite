@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TravelCare · Claims</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161a21; --line:#242a35; --fg:#eef1f5; --dim:#99a2b1;
+    --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --info:#60a5fa;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--fg);font:16px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:32px}
+  header{display:flex;align-items:baseline;gap:14px;margin-bottom:28px}
+  h1{font-size:26px;letter-spacing:-.02em}
+  header span{color:var(--dim);font-size:14px}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:26px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .stat .k{color:var(--dim);font-size:13px;text-transform:capitalize}
+  .stat .v{font-size:24px;font-weight:600;margin-top:6px}
+  .stat .s{color:var(--dim);font-size:13px;margin-top:2px}
+
+  .bar{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+  .bar button{background:var(--panel);border:1px solid var(--line);color:var(--dim);
+    border-radius:999px;padding:7px 16px;font-size:14px;cursor:pointer}
+  .bar button.on{color:var(--fg);border-color:#3a4759;background:#1d2531}
+
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{padding:13px 16px;text-align:left;border-bottom:1px solid var(--line);font-size:14px}
+  th{color:var(--dim);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+  tr:last-child td{border-bottom:0}
+  td.amount{text-align:right;font-variant-numeric:tabular-nums}
+
+  .pill{display:inline-block;padding:3px 11px;border-radius:999px;font-size:12px;border:1px solid}
+  .pending {color:var(--warn);border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.08)}
+  .approved{color:var(--ok);  border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.08)}
+  .paid    {color:var(--info);border-color:rgba(96,165,250,.35);background:rgba(96,165,250,.08)}
+  .rejected{color:var(--bad); border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.08)}
+
+  .act{background:none;border:1px solid var(--line);color:var(--dim);border-radius:7px;
+    padding:4px 10px;font-size:12px;cursor:pointer;margin-right:6px}
+  .act:hover{color:var(--fg);border-color:#3a4759}
+  footer{margin-top:22px;color:var(--dim);font-size:13px}
+</style>
+</head>
+<body>
+  <header>
+    <h1>TravelCare Claims</h1>
+    <span>travel insurance back office</span>
+  </header>
+
+  <section class="stats" id="stats"></section>
+
+  <div class="bar" id="filters"></div>
+
+  <table>
+    <thead>
+      <tr><th>#</th><th>Holder</th><th>Country</th><th>Type</th><th>Status</th>
+          <th style="text-align:right">Amount</th><th>Submitted</th><th></th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <footer id="foot"></footer>
+
+<script>
+const STATUSES = ["all", "pending", "approved", "paid", "rejected"];
+let active = "all";
+
+const money = (cents, currency) =>
+  new Intl.NumberFormat("en-GB", { style: "currency", currency }).format(cents / 100);
+
+const when = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+
+async function load() {
+  const q = active === "all" ? "" : `?status=${active}`;
+  const [claims, stats] = await Promise.all([
+    fetch(`/api/claims${q}`).then((r) => r.json()),
+    fetch("/api/stats").then((r) => r.json()),
+  ]);
+
+  document.getElementById("stats").innerHTML = stats.map((s) => `
+    <div class="stat">
+      <div class="k">${s.status}</div>
+      <div class="v">${s.count}</div>
+      <div class="s">${money(s.total_cents, "EUR")}</div>
+    </div>`).join("");
+
+  document.getElementById("filters").innerHTML = STATUSES.map((s) =>
+    `<button data-s="${s}" class="${s === active ? "on" : ""}">${s}</button>`).join("");
+
+  document.getElementById("rows").innerHTML = claims.map((c) => `
+    <tr>
+      <td>${c.id}</td>
+      <td>${c.holder_name}</td>
+      <td>${c.country}</td>
+      <td>${c.kind}</td>
+      <td><span class="pill ${c.status}">${c.status}</span></td>
+      <td class="amount">${money(c.amount_cents, c.currency)}</td>
+      <td>${when(c.submitted_at)}</td>
+      <td>
+        ${c.status === "pending" ? `<button class="act" data-id="${c.id}" data-do="approve">Approve</button>
+                                    <button class="act" data-id="${c.id}" data-do="reject">Reject</button>` : ""}
+        ${c.status === "approved" ? `<button class="act" data-id="${c.id}" data-do="pay">Mark paid</button>` : ""}
+      </td>
+    </tr>`).join("");
+
+  document.getElementById("foot").textContent = `${claims.length} claims shown`;
+}
+
+document.addEventListener("click", async (e) => {
+  const filter = e.target.closest("[data-s]");
+  if (filter) { active = filter.dataset.s; return load(); }
+
+  const act = e.target.closest("[data-do]");
+  if (act) {
+    await fetch(`/api/claims/${act.dataset.id}/${act.dataset.do}`, { method: "POST" });
+    return load();
+  }
+});
+
+load();
+</script>
+</body>
+</html>
